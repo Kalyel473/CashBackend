@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     Dimensions,
+  ActivityIndicator,
     ScrollView,
     StatusBar,
     StyleSheet,
@@ -10,6 +11,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import { api, ApiStatistics, SavingsRecommendations, SpendingAnalysis, SpendingPrediction, getApiToken } from '../../api';
 import { useExpenses } from '../../contexts/ExpensesContext';
 import { COLORS, FONTS } from '../../theme';
 
@@ -21,8 +23,41 @@ interface StatisticsScreenProps {
 
 export default function StatisticsScreen({ onClose }: StatisticsScreenProps) {
   const { expenses } = useExpenses();
+  const [analysis, setAnalysis] = useState<SpendingAnalysis | null>(null);
+  const [prediction, setPrediction] = useState<SpendingPrediction | null>(null);
+  const [recommendations, setRecommendations] = useState<SavingsRecommendations | null>(null);
+  const [remoteStatistics, setRemoteStatistics] = useState<ApiStatistics | null>(null);
+  const [aiLoading, setAiLoading] = useState(true);
+  const [aiError, setAiError] = useState<string | null>(null);
 
-  const stats = useMemo(() => {
+  const loadAiInsights = async () => {
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const token = await getApiToken();
+      const [analysisResult, predictionResult, recommendationsResult, statisticsResult] = await Promise.all([
+        api.analyzeSpending(token),
+        api.predictSpending(token),
+        api.getSavingsRecommendations(token),
+        api.getStatistics(token),
+      ]);
+      setAnalysis(analysisResult);
+      setPrediction(predictionResult);
+      setRecommendations(recommendationsResult);
+      setRemoteStatistics(statisticsResult);
+    } catch (error) {
+      console.error('Error loading AI insights:', error);
+      setAiError('Unable to load personalized insights right now.');
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAiInsights();
+  }, []);
+
+  const localStats = useMemo(() => {
     const total = expenses.reduce((acc, e) => acc + e.amount, 0);
     const paid = expenses.filter(e => e.paid).reduce((acc, e) => acc + e.amount, 0);
     const pending = total - paid;
@@ -81,9 +116,32 @@ export default function StatisticsScreen({ onClose }: StatisticsScreenProps) {
     };
   }, [expenses]);
 
+  const stats = remoteStatistics
+    ? {
+        total: remoteStatistics.summary.total,
+        paid: remoteStatistics.summary.paid,
+        pending: remoteStatistics.summary.pending,
+        count: remoteStatistics.summary.count,
+        byPerson: remoteStatistics.by_person,
+        byTag: remoteStatistics.by_tag,
+        byMonth: remoteStatistics.by_month.map((item) => ({ month: item.month, total: item.total })),
+        averageExpense: remoteStatistics.summary.average,
+      }
+    : localStats;
+
   const getPercentage = (value: number, total: number) => {
     return total > 0 ? ((value / total) * 100).toFixed(1) : '0';
   };
+
+  const formatAmount = (value: number) => `$${value.toFixed(2)}`;
+
+  const trendLabels: Record<SpendingPrediction['trend'], string> = {
+    increasing: 'Spending is trending up',
+    decreasing: 'Spending is trending down',
+    stable: 'Spending is stable',
+    unknown: 'Not enough history for a trend',
+  };
+  const trendLabel = trendLabels[prediction?.trend || 'unknown'];
 
   return (
     <View style={styles.container}>
@@ -135,6 +193,105 @@ export default function StatisticsScreen({ onClose }: StatisticsScreenProps) {
               <Text style={styles.statSubtext}>per expense</Text>
             </View>
           </View>
+        </View>
+
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View>
+              <Text style={styles.sectionTitle}>Smart insights</Text>
+              <Text style={styles.sectionSubtitle}>Personalized from your transaction history</Text>
+            </View>
+            <TouchableOpacity onPress={loadAiInsights} style={styles.refreshButton} disabled={aiLoading}>
+              <Ionicons name="refresh" size={20} color={COLORS.text} />
+            </TouchableOpacity>
+          </View>
+
+          {aiLoading ? (
+            <View style={styles.aiState}>
+              <ActivityIndicator color={COLORS.primary} />
+              <Text style={styles.emptyText}>Analyzing your spending...</Text>
+            </View>
+          ) : aiError ? (
+            <View style={styles.aiState}>
+              <Ionicons name="cloud-offline-outline" size={28} color={COLORS.warning} />
+              <Text style={styles.emptyText}>{aiError}</Text>
+              <TouchableOpacity onPress={loadAiInsights} style={styles.retryButton}>
+                <Text style={styles.retryButtonText}>Try again</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <>
+              <View style={styles.aiCard}>
+                <View style={styles.aiCardHeader}>
+                  <Ionicons name="sparkles-outline" size={22} color={COLORS.primary} />
+                  <Text style={styles.aiCardTitle}>What stands out</Text>
+                </View>
+                {analysis?.status === 'insufficient_data' ? (
+                  <Text style={styles.aiBody}>{analysis.message}</Text>
+                ) : (
+                  analysis?.insights.map((insight) => (
+                    <View key={insight} style={styles.insightRow}>
+                      <View style={styles.insightDot} />
+                      <Text style={styles.aiBody}>{insight}</Text>
+                    </View>
+                  ))
+                )}
+                {!!analysis?.alerts.length && (
+                  <View style={styles.alertBox}>
+                    <Ionicons name="warning-outline" size={18} color={COLORS.warning} />
+                    <View style={styles.alertContent}>
+                      <Text style={styles.alertTitle}>Review unusual expenses</Text>
+                      {analysis.alerts.map((alert) => (
+                        <Text key={`${alert.description}-${alert.amount}`} style={styles.alertText}>
+                          {alert.description}: {formatAmount(alert.amount)}
+                        </Text>
+                      ))}
+                    </View>
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.cardsRow}>
+                <View style={[styles.aiMetricCard, styles.cardBlue]}>
+                  <Text style={styles.statLabel}>Next month</Text>
+                  <Text style={styles.statValue}>{formatAmount(prediction?.next_month_prediction || 0)}</Text>
+                  <Text style={styles.statSubtext}>{prediction?.confidence || 0}% confidence</Text>
+                </View>
+                <View style={[styles.aiMetricCard, styles.cardOrange]}>
+                  <Text style={styles.statLabel}>Trend</Text>
+                  <Text style={styles.trendLabel}>{trendLabel}</Text>
+                  <Text style={styles.statSubtext}>{prediction?.months_used || 0} months analyzed</Text>
+                </View>
+              </View>
+
+              <View style={styles.aiCard}>
+                <View style={styles.aiCardHeader}>
+                  <Ionicons name="leaf-outline" size={22} color={COLORS.success} />
+                  <Text style={styles.aiCardTitle}>Ways to save</Text>
+                </View>
+                {recommendations?.status === 'insufficient_data' || !recommendations?.recommendations.length ? (
+                  <Text style={styles.aiBody}>Add transactions with tags to receive saving suggestions.</Text>
+                ) : (
+                  <>
+                    <Text style={styles.savingTotal}>
+                      Potential monthly saving: {formatAmount(recommendations.potential_monthly_saving)}
+                    </Text>
+                    {recommendations.recommendations.map((recommendation) => (
+                      <View key={recommendation.category} style={styles.recommendationRow}>
+                        <View style={styles.recommendationCopy}>
+                          <Text style={styles.recommendationTitle}>{recommendation.category}</Text>
+                          <Text style={styles.aiBody}>{recommendation.message}</Text>
+                        </View>
+                        <Text style={styles.recommendationAmount}>
+                          {formatAmount(recommendation.estimated_monthly_saving)}
+                        </Text>
+                      </View>
+                    ))}
+                  </>
+                )}
+              </View>
+            </>
+          )}
         </View>
 
         {/* By Person */}
@@ -204,7 +361,7 @@ export default function StatisticsScreen({ onClose }: StatisticsScreenProps) {
                   <View 
                     style={[
                       styles.trendBar,
-                      { width: `${getPercentage(item.total, stats.byMonth[0].total)}%` }
+                      { width: `${getPercentage(item.total, stats.byMonth[0].total)}%` as `${number}%` }
                     ]}
                   />
                 </View>
@@ -267,6 +424,160 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: COLORS.text,
     marginBottom: 15,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 15,
+  },
+  sectionSubtitle: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    fontFamily: FONTS.system,
+    marginTop: -8,
+  },
+  refreshButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.cardBackground,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  aiState: {
+    alignItems: 'center',
+    backgroundColor: COLORS.cardBackground,
+    borderRadius: 12,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  aiCard: {
+    backgroundColor: COLORS.cardBackground,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 10,
+  },
+  aiCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  aiCardTitle: {
+    fontSize: 16,
+    fontFamily: FONTS.system,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  aiBody: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.textSecondary,
+    fontFamily: FONTS.system,
+  },
+  insightRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginBottom: 8,
+  },
+  insightDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: COLORS.primary,
+    marginTop: 6,
+  },
+  alertBox: {
+    flexDirection: 'row',
+    gap: 10,
+    backgroundColor: '#3a2b1b',
+    borderRadius: 8,
+    padding: 12,
+    marginTop: 6,
+  },
+  alertContent: {
+    flex: 1,
+  },
+  alertTitle: {
+    color: COLORS.warning,
+    fontSize: 13,
+    fontFamily: FONTS.system,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  alertText: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontFamily: FONTS.system,
+    marginTop: 2,
+  },
+  aiMetricCard: {
+    flex: 1,
+    backgroundColor: COLORS.cardBackground,
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    minHeight: 105,
+  },
+  trendLabel: {
+    color: COLORS.text,
+    fontSize: 14,
+    lineHeight: 19,
+    fontFamily: FONTS.system,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  savingTotal: {
+    color: COLORS.success,
+    fontSize: 14,
+    fontFamily: FONTS.system,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  recommendationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  recommendationCopy: {
+    flex: 1,
+  },
+  recommendationTitle: {
+    color: COLORS.text,
+    fontSize: 14,
+    fontFamily: FONTS.system,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  recommendationAmount: {
+    color: COLORS.success,
+    fontSize: 14,
+    fontFamily: FONTS.system,
+    fontWeight: '700',
+  },
+  retryButton: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+  },
+  retryButtonText: {
+    color: COLORS.text,
+    fontSize: 13,
+    fontFamily: FONTS.system,
+    fontWeight: '700',
   },
   cardsRow: {
     flexDirection: 'row',

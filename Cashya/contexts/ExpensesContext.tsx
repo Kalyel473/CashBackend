@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, ReactNode, useContext, useEffect, useState } from 'react';
+import { api, ApiExpense, getApiToken } from '../api';
 
 export interface Expense {
   id: string;
@@ -23,6 +24,7 @@ interface ExpensesContextData {
 const ExpensesContext = createContext<ExpensesContextData>({} as ExpensesContextData);
 
 const STORAGE_KEY = '@cashya:expenses';
+const SYNC_KEY = '@cashya:last-synced-at';
 
 interface ExpensesProviderProps {
   children: ReactNode;
@@ -32,65 +34,110 @@ export function ExpensesProvider({ children }: ExpensesProviderProps) {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Load expenses from AsyncStorage on mount
   useEffect(() => {
     loadExpenses();
   }, []);
 
+  const toExpense = (expense: ApiExpense): Expense => ({
+    ...expense,
+    date: new Date(expense.date),
+  });
+
+  const cacheExpenses = async (newExpenses: Expense[]) => {
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newExpenses));
+    setExpenses(newExpenses);
+  };
+
   const loadExpenses = async () => {
+    let localExpenses: Expense[] = [];
     try {
       const expensesJSON = await AsyncStorage.getItem(STORAGE_KEY);
       if (expensesJSON) {
         const expensesParsed = JSON.parse(expensesJSON);
-        // Convert date strings back to Date objects
-        const expensesWithDates = expensesParsed.map((e: any) => ({
+        localExpenses = expensesParsed.map((e: Expense) => ({
           ...e,
           date: new Date(e.date),
         }));
-        setExpenses(expensesWithDates);
       }
+      const token = await getApiToken();
+      let remoteExpenses = (await api.listExpenses(token)).map(toExpense);
+      const lastSyncedAt = await AsyncStorage.getItem(SYNC_KEY);
+      const sync = await api.syncExpenses(token, lastSyncedAt);
+      const remoteById = new Map(remoteExpenses.map((expense) => [expense.id, expense]));
+      sync.pulled.createdOrUpdated.forEach((expense) => remoteById.set(expense.id, toExpense(expense)));
+      sync.pulled.deletedIds.forEach((id) => remoteById.delete(id));
+      remoteExpenses = Array.from(remoteById.values());
+      await AsyncStorage.setItem(SYNC_KEY, sync.serverTime);
+
+      if (remoteExpenses.length === 0 && localExpenses.length > 0) {
+        for (const expense of localExpenses) {
+          const created = await api.createExpense(token, {
+            ...expense,
+            date: expense.date.toISOString(),
+          });
+          remoteExpenses.push(toExpense(created));
+        }
+      }
+      await cacheExpenses(remoteExpenses);
     } catch (error) {
-      console.error('Error loading expenses:', error);
+      console.error('Error loading expenses from API:', error);
+      setExpenses(localExpenses);
     } finally {
       setLoading(false);
     }
   };
 
-  const saveExpenses = async (newExpenses: Expense[]) => {
+  const addExpense = async (expense: Omit<Expense, 'id'>) => {
     try {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newExpenses));
-      setExpenses(newExpenses);
+      const token = await getApiToken();
+      const created = await api.createExpense(token, {
+        ...expense,
+        date: expense.date.toISOString(),
+      });
+      await cacheExpenses([...expenses, toExpense(created)]);
     } catch (error) {
-      console.error('Error saving expenses:', error);
+      console.error('Error saving expense to API:', error);
+      const newExpense: Expense = { ...expense, id: `${Date.now()}-${Math.random()}` };
+      await cacheExpenses([...expenses, newExpense]);
     }
   };
 
-  const addExpense = async (expense: Omit<Expense, 'id'>) => {
-    const newExpense: Expense = {
-      ...expense,
-      id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
-    };
-    const newExpenses = [...expenses, newExpense];
-    await saveExpenses(newExpenses);
-  };
-
   const editExpense = async (id: string, updatedExpense: Partial<Expense>) => {
-    const newExpenses = expenses.map((e) =>
-      e.id === id ? { ...e, ...updatedExpense } : e
-    );
-    await saveExpenses(newExpenses);
+    try {
+      const token = await getApiToken();
+      const current = expenses.find((expense) => expense.id === id);
+      if (!current) return;
+      const updated = await api.updateExpense(token, id, {
+        ...current,
+        ...updatedExpense,
+        date: updatedExpense.date || current.date,
+      });
+      await cacheExpenses(expenses.map((expense) => expense.id === id ? toExpense(updated) : expense));
+    } catch (error) {
+      console.error('Error updating expense in API:', error);
+      await cacheExpenses(expenses.map((expense) => expense.id === id ? { ...expense, ...updatedExpense } : expense));
+    }
   };
 
   const removeExpense = async (id: string) => {
-    const newExpenses = expenses.filter((e) => e.id !== id);
-    await saveExpenses(newExpenses);
+    try {
+      const token = await getApiToken();
+      await api.deleteExpense(token, id);
+    } catch (error) {
+      console.error('Error deleting expense from API:', error);
+    }
+    await cacheExpenses(expenses.filter((expense) => expense.id !== id));
   };
 
   const togglePaid = async (id: string) => {
-    const newExpenses = expenses.map((e) =>
-      e.id === id ? { ...e, paid: !e.paid } : e
-    );
-    await saveExpenses(newExpenses);
+    try {
+      const token = await getApiToken();
+      const updated = await api.togglePaid(token, id);
+      await cacheExpenses(expenses.map((expense) => expense.id === id ? { ...expense, paid: updated.paid } : expense));
+    } catch (error) {
+      console.error('Error toggling expense in API:', error);
+      await cacheExpenses(expenses.map((expense) => expense.id === id ? { ...expense, paid: !expense.paid } : expense));
+    }
   };
 
   return (
