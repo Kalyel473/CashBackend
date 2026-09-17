@@ -59,51 +59,6 @@ interface AuthResponse {
   data: { token: string };
 }
 
-export interface SpendingAnalysis {
-  status: 'ok' | 'insufficient_data';
-  message: string;
-  insights: string[];
-  metrics: {
-    total: number;
-    count: number;
-    average: number;
-    median?: number;
-    paid: number;
-    pending: number;
-    payment_rate?: number;
-  };
-  top_categories: Array<{ name: string; total: number; share: number }>;
-  top_people: Array<{ name: string; total: number; count: number; pending: number }>;
-  monthly_totals: Array<{ month: string; total: number }>;
-  alerts: Array<{ type: string; description: string; amount: number; message: string }>;
-}
-
-export interface SpendingPrediction {
-  status: 'ok' | 'insufficient_data';
-  monthly_average: number;
-  next_month_prediction: number;
-  confidence: number;
-  trend: 'increasing' | 'decreasing' | 'stable' | 'unknown';
-  trend_delta?: number;
-  months_used?: number;
-  history: Array<{ month: string; total: number }>;
-  method?: string;
-}
-
-export interface SavingsRecommendations {
-  status: 'ok' | 'insufficient_data';
-  recommendations: Array<{
-    category: string;
-    spent: number;
-    suggested_reduction: number;
-    estimated_monthly_saving: number;
-    priority: 'high' | 'medium';
-    message: string;
-  }>;
-  potential_monthly_saving: number;
-  based_on_categories?: number;
-}
-
 class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -223,10 +178,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ lastSyncedAt, created: [], updated: [], deletedIds: [] }),
     }, token)).data,
-  analyzeSpending: (token: string) => request<SpendingAnalysis>('/ai/analysis', {}, token),
-  predictSpending: (token: string) => request<SpendingPrediction>('/ai/prediction', {}, token),
-  getSavingsRecommendations: (token: string) =>
-    request<SavingsRecommendations>('/ai/recommendations', {}, token),
   getStatistics: (token: string) => request<ApiStatistics>('/statistics', {}, token),
   listCategories: (token: string) => request<ApiCategory[]>('/categories', {}, token),
   createCategory: (token: string, data: { name: string; color?: string | null }) =>
