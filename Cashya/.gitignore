@@ -42,3 +42,7 @@ app-example
 # generated native folders
 /ios
 /android
+
+# local environment (API URL, signing key)
+.env
+.env.local
