@@ -1,26 +1,40 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack } from 'expo-router';
-import { ActivityIndicator } from 'react-native';
+import { ActivityIndicator, Platform, UIManager } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import AuthScreen from '../components/auth/AuthScreen';
+import { AlertProvider } from '../contexts/AlertContext';
+import { AuthProvider, useAuth } from '../contexts/AuthContext';
+import { CardsProvider } from '../contexts/CardsContext';
 import { ExpensesProvider } from '../contexts/ExpensesContext';
+import { ThemeProvider } from '../contexts/ThemeContext';
 import { useFonts } from '../hooks/useFonts';
 import { COLORS } from '../theme';
 
-export default function RootLayout() {
-  const fontsLoaded = useFonts();
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
-  if (!fontsLoaded) {
-    return (
-      <LinearGradient
-        colors={[COLORS.backgroundGradientStart, COLORS.backgroundGradientEnd]}
-        style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
-      >
-        <ActivityIndicator size="large" color={COLORS.primary} />
-      </LinearGradient>
-    );
+function SplashScreen() {
+  return (
+    <LinearGradient
+      colors={[COLORS.backgroundGradientStart, COLORS.backgroundGradientEnd]}
+      style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
+    >
+      <ActivityIndicator size="large" color={COLORS.primary} />
+    </LinearGradient>
+  );
+}
+
+function AppShell() {
+  const { isReady } = useAuth();
+
+  if (!isReady) {
+    return <SplashScreen />;
   }
 
   return (
-    <ExpensesProvider>
+    <>
       <Stack
         screenOptions={{
           headerShown: false,
@@ -28,6 +42,31 @@ export default function RootLayout() {
       >
         <Stack.Screen name="(tabs)" />
       </Stack>
-    </ExpensesProvider>
+      <AuthScreen />
+    </>
+  );
+}
+
+export default function RootLayout() {
+  const fontsLoaded = useFonts();
+
+  if (!fontsLoaded) {
+    return <SplashScreen />;
+  }
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <ThemeProvider>
+        <AlertProvider>
+          <AuthProvider>
+            <ExpensesProvider>
+              <CardsProvider>
+                <AppShell />
+              </CardsProvider>
+            </ExpensesProvider>
+          </AuthProvider>
+        </AlertProvider>
+      </ThemeProvider>
+    </GestureHandlerRootView>
   );
 }

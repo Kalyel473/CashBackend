@@ -31,8 +31,9 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
+!.env.example
 .env*.local
-*.db
 
 # typescript
 *.tsbuildinfo
@@ -42,7 +43,3 @@ app-example
 # generated native folders
 /ios
 /android
-
-# local environment (API URL, signing key)
-.env
-.env.local
