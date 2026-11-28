@@ -124,7 +124,7 @@ pip install -r requirements.txt
 
 ## Configuração de ambiente
 
-Copie `.env.example` para `.env` e ajuste os valores:
+Rode `python scripts/create_env.py` dentro de `backend/`: ele copia o `.env.example` para `.env` já com uma `SECRET_KEY` aleatória (e não mexe num `.env` que já existe). Depois ajuste os valores que quiser:
 
 | Variável | Padrão | Descrição |
 | --- | --- | --- |
@@ -175,7 +175,7 @@ A imagem usa build em duas etapas, roda como usuário sem privilégios (sem root
 
 ```powershell
 cd backend
-Copy-Item .env.example .env   # e preencha SECRET_KEY etc.
+python scripts/create_env.py   # cria o .env com uma SECRET_KEY aleatória
 docker compose up -d --build
 docker compose logs -f api
 ```

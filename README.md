@@ -236,7 +236,8 @@ cash/
 ```bash
 git clone https://github.com/yanjuca/Cashya.git cash
 cd cash/backend
-cp .env.example .env              # Windows PowerShell: Copy-Item .env.example .env
+python scripts/create_env.py      # cria o .env com uma SECRET_KEY aleatória
+                                  # sem Python: cp .env.example .env (Windows: Copy-Item .env.example .env)
 docker compose up -d --build
 ```
 
@@ -269,7 +270,7 @@ python -m venv .venv
 source .venv/bin/activate
 
 pip install -r requirements.txt
-cp .env.example .env              # Windows: Copy-Item .env.example .env
+python scripts/create_env.py      # cria o .env com uma SECRET_KEY aleatória (se ainda não existir)
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
