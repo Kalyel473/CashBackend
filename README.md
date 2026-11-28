@@ -234,7 +234,7 @@ cash/
 ### 1. Subir a API
 
 ```bash
-git clone https://github.com/yanjuca/Cashya.git cash
+git clone https://github.com/Kalyel473/CashyaBackend.git cash
 cd cash/backend
 python scripts/create_env.py      # cria o .env com uma SECRET_KEY aleatória
                                   # sem Python: cp .env.example .env (Windows: Copy-Item .env.example .env)
@@ -746,6 +746,6 @@ O CASH foi desenvolvido em equipe por **8 integrantes**:
 
 ## 📄 Licença e créditos
 
-Projeto criado por [Yan Jucá](https://github.com/yanjuca) e desenvolvido em equipe. A lista completa de pessoas que contribuíram está na [aba de contribuidores](https://github.com/yanjuca/Cashya/graphs/contributors).
+Projeto criado por [Yan Jucá](https://github.com/yanjuca) e desenvolvido em equipe. A lista completa de pessoas que contribuíram está na [aba de contribuidores](https://github.com/Kalyel473/CashyaBackend/graphs/contributors).
 
 Distribuído sob a licença **MIT**.
