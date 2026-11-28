@@ -1,30 +1,32 @@
 import * as Haptics from 'expo-haptics';
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
+  Animated,
   Dimensions,
-  PanResponder,
   Platform,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { Expense } from '../../contexts/ExpensesContext';
-import { BORDER_RADIUS, COLORS, FONTS } from '../../theme';
+import { useTheme } from '../../contexts/ThemeContext';
+import { BORDER_RADIUS, FONTS, ThemeColors } from '../../theme';
 import { toDateKey } from '../../utils/formatters';
+import Text from '../ui/AppText';
 
 interface CalendarViewProps {
   currentMonth: Date;
   selectedDate: Date | null;
   onSelectDate: (date: Date) => void;
   expenses: Expense[];
-  onSwipeMonthLeft?: () => void;
-  onSwipeMonthRight?: () => void;
+  onChangeMonth: (nextMonth: Date) => void;
   onGestureActive?: (active: boolean) => void;
 }
 
-const { width } = Dimensions.get('window');
-const CELL_SIZE = Math.floor((width - 40) / 7);
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+// Full width of one calendar card inside the horizontal carousel
+const CALENDAR_WIDTH = SCREEN_WIDTH - 40; // 20 margin each side
+const CELL_SIZE = Math.floor((CALENDAR_WIDTH - 24) / 7); // 12 inner padding each side
 
 const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
@@ -33,61 +35,35 @@ export default function CalendarView({
   selectedDate,
   onSelectDate,
   expenses,
-  onSwipeMonthLeft,
-  onSwipeMonthRight,
+  onChangeMonth,
   onGestureActive,
 }: CalendarViewProps) {
-  const year = currentMonth.getFullYear();
-  const month = currentMonth.getMonth();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-      onStartShouldSetPanResponderCapture: () => false,
-      onMoveShouldSetPanResponder: (_evt, gestureState) => {
-        // Trigger capture when user drags horizontally on the calendar
-        const isHorizontal = Math.abs(gestureState.dx) > 12 && Math.abs(gestureState.dx) > Math.abs(gestureState.dy);
-        return isHorizontal;
-      },
-      onMoveShouldSetPanResponderCapture: (_evt, gestureState) => {
-        const isHorizontal = Math.abs(gestureState.dx) > 12 && Math.abs(gestureState.dx) > Math.abs(gestureState.dy);
-        return isHorizontal;
-      },
-      onPanResponderGrant: () => {
-        onGestureActive?.(true);
-      },
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderTerminate: () => {
-        onGestureActive?.(false);
-      },
-      onPanResponderRelease: (_evt, gestureState) => {
-        onGestureActive?.(false);
-        if (gestureState.dx > 35) {
-          // Swiped right -> go to previous month
-          if (Platform.OS !== 'web') {
-            try {
-              Haptics.selectionAsync();
-            } catch {
-              // Ignore
-            }
-          }
-          onSwipeMonthRight?.();
-        } else if (gestureState.dx < -35) {
-          // Swiped left -> go to next month
-          if (Platform.OS !== 'web') {
-            try {
-              Haptics.selectionAsync();
-            } catch {
-              // Ignore
-            }
-          }
-          onSwipeMonthLeft?.();
-        }
-      },
-    })
-  ).current;
+  // Calculate row count for the current month
+  const currentMonthRows = useMemo(() => {
+    const firstDay = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1).getDay();
+    const daysInMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0).getDate();
+    return Math.ceil((firstDay + daysInMonth) / 7);
+  }, [currentMonth]);
 
-  // Map expenses by day string 'YYYY-MM-DD'
+  // Height for a given number of rows:
+  // Card padding (12 top + 10 bottom = 22) + weekdays row (~25) + rows * (CELL_SIZE + 4 + 4 margin)
+  const CARD_BASE_HEIGHT = 48; // weekdays + border + padding
+  const ROW_HEIGHT = CELL_SIZE + 8;
+  const targetHeight = CARD_BASE_HEIGHT + currentMonthRows * ROW_HEIGHT;
+
+  const animatedHeight = useRef(new Animated.Value(targetHeight)).current;
+
+  useEffect(() => {
+    Animated.timing(animatedHeight, {
+      toValue: targetHeight,
+      duration: 180,
+      useNativeDriver: false,
+    }).start();
+  }, [targetHeight]);
+
   const expensesByDay = useMemo(() => {
     const map = new Map<string, { total: number; hasPending: boolean; hasPaid: boolean; count: number }>();
 
@@ -107,177 +83,198 @@ export default function CalendarView({
     return map;
   }, [expenses]);
 
-  // Generate calendar grid matrix
-  const calendarDays = useMemo(() => {
-    const firstDayIndex = new Date(year, month, 1).getDay();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-    const days: {
-      dayNumber: number;
-      isCurrentMonth: boolean;
-      date: Date;
-      key: string;
-    }[] = [];
-
-    // Empty padding days before day 1
-    for (let i = 0; i < firstDayIndex; i++) {
-      days.push({
-        dayNumber: 0,
-        isCurrentMonth: false,
-        date: new Date(year, month, 0),
-        key: `prev-${i}`,
-      });
-    }
-
-    // Days in current month
-    for (let d = 1; d <= daysInMonth; d++) {
-      const date = new Date(year, month, d);
-      days.push({
-        dayNumber: d,
-        isCurrentMonth: true,
-        date,
-        key: toDateKey(date),
-      });
-    }
-
-    return days;
-  }, [year, month]);
-
   const selectedKey = selectedDate ? toDateKey(selectedDate) : null;
   const todayKey = toDateKey(new Date());
 
+  const year = currentMonth.getFullYear();
+  const month = currentMonth.getMonth();
+  const firstDayIndex = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  const days: {
+    dayNumber: number;
+    isCurrentMonth: boolean;
+    date: Date;
+    key: string;
+  }[] = [];
+
+  // Empty padding days before day 1
+  for (let i = 0; i < firstDayIndex; i++) {
+    days.push({
+      dayNumber: 0,
+      isCurrentMonth: false,
+      date: new Date(year, month, 0),
+      key: `prev-${year}-${month}-${i}`,
+    });
+  }
+
+  // Days in this month
+  for (let d = 1; d <= daysInMonth; d++) {
+    const date = new Date(year, month, d);
+    days.push({
+      dayNumber: d,
+      isCurrentMonth: true,
+      date,
+      key: toDateKey(date),
+    });
+  }
+
   return (
-    <View style={styles.container} {...panResponder.panHandlers}>
-      {/* Weekday Labels Header */}
-      <View style={styles.weekdaysRow}>
-        {WEEKDAYS.map((w, index) => (
-          <View key={index} style={styles.weekdayCell}>
-            <Text style={styles.weekdayText}>{w}</Text>
-          </View>
-        ))}
-      </View>
+    <Animated.View style={[styles.outerContainer, { height: animatedHeight }]}>
+      <View style={styles.monthCard}>
+        {/* Weekday Labels Header */}
+        <View style={styles.weekdaysRow}>
+          {WEEKDAYS.map((w, index) => (
+            <View key={index} style={styles.weekdayCell}>
+              <Text style={styles.weekdayText}>{w}</Text>
+            </View>
+          ))}
+        </View>
 
-      {/* Days Grid */}
-      <View style={styles.daysGrid}>
-        {calendarDays.map((item, index) => {
-          if (!item.isCurrentMonth) {
-            return <View key={item.key || index} style={styles.dayCell} />;
-          }
+        {/* Days Grid */}
+        <View style={styles.daysGrid}>
+          {days.map((item, index) => {
+            if (!item.isCurrentMonth) {
+              return <View key={item.key || index} style={styles.dayCell} />;
+            }
 
-          const dayData = expensesByDay.get(item.key);
-          const isSelected = selectedKey === item.key;
-          const isToday = todayKey === item.key;
+            const dayData = expensesByDay.get(item.key);
+            const isSelected = selectedKey === item.key;
+            const isToday = todayKey === item.key;
 
-          return (
-            <TouchableOpacity
-              key={item.key}
-              style={[
-                styles.dayCell,
-                isSelected && styles.dayCellSelected,
-                isToday && !isSelected && styles.dayCellToday,
-              ]}
-              activeOpacity={0.7}
-              onPress={() => onSelectDate(item.date)}
-            >
-              <Text
+            return (
+              <TouchableOpacity
+                key={item.key}
                 style={[
-                  styles.dayNumberText,
-                  isSelected && styles.dayNumberTextSelected,
-                  isToday && !isSelected && styles.dayNumberTextToday,
+                  styles.dayCell,
+                  isSelected && styles.dayCellSelected,
+                  isToday && !isSelected && styles.dayCellToday,
                 ]}
+                activeOpacity={0.7}
+                onPress={() => {
+                  if (Platform.OS !== 'web') {
+                    try {
+                      Haptics.selectionAsync();
+                    } catch {}
+                  }
+                  onSelectDate(item.date);
+                }}
               >
-                {item.dayNumber}
-              </Text>
+                <Text
+                  style={[
+                    styles.dayNumberText,
+                    isSelected && styles.dayNumberTextSelected,
+                    isToday && !isSelected && styles.dayNumberTextToday,
+                  ]}
+                >
+                  {item.dayNumber}
+                </Text>
 
-              {/* Expense Dots Indicator (Retro Dot-Matrix style) */}
-              <View style={styles.dotsContainer}>
-                {dayData && (
-                  <>
-                    {dayData.hasPending && <View style={[styles.dot, styles.dotPending]} />}
-                    {dayData.hasPaid && <View style={[styles.dot, styles.dotPaid]} />}
-                  </>
-                )}
-              </View>
-            </TouchableOpacity>
-          );
-        })}
+                {/* Expense Dots Indicator (Retro Dot-Matrix style) */}
+                <View style={styles.dotsContainer}>
+                  {dayData && (
+                    <>
+                      {dayData.hasPending && <View style={[styles.dot, styles.dotPending]} />}
+                      {dayData.hasPaid && <View style={[styles.dot, styles.dotPaid]} />}
+                    </>
+                  )}
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  weekdaysRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-    paddingBottom: 6,
-  },
-  weekdayCell: {
-    width: CELL_SIZE,
-    alignItems: 'center',
-  },
-  weekdayText: {
-    fontFamily: FONTS.ndotCaps || FONTS.system,
-    fontSize: 10,
-    color: COLORS.textSecondary,
-    letterSpacing: 1,
-  },
-  daysGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
-  dayCell: {
-    width: CELL_SIZE,
-    height: CELL_SIZE + 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: BORDER_RADIUS.sm,
-    marginVertical: 2,
-  },
-  dayCellSelected: {
-    backgroundColor: COLORS.cardBackground,
-    borderWidth: 1.5,
-    borderColor: COLORS.primary,
-  },
-  dayCellToday: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  dayNumberText: {
-    fontFamily: FONTS.ndot || FONTS.system,
-    fontSize: 14,
-    color: COLORS.text,
-  },
-  dayNumberTextSelected: {
-    color: COLORS.primary,
-    fontWeight: 'bold',
-  },
-  dayNumberTextToday: {
-    color: COLORS.text,
-  },
-  dotsContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    height: 6,
-    marginTop: 3,
-  },
-  dot: {
-    width: 4,
-    height: 4,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  dotPending: {
-    backgroundColor: COLORS.error, // Red
-  },
-  dotPaid: {
-    backgroundColor: COLORS.success, // Green
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    outerContainer: {
+      marginHorizontal: 20,
+      marginBottom: 10,
+      width: CALENDAR_WIDTH,
+      overflow: 'hidden',
+    },
+    monthCard: {
+      width: CALENDAR_WIDTH,
+      backgroundColor: colors.cardBackground,
+      borderRadius: BORDER_RADIUS.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 12,
+      paddingTop: 12,
+      paddingBottom: 10,
+      overflow: 'hidden',
+    },
+    weekdaysRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginBottom: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+      paddingBottom: 6,
+    },
+    weekdayCell: {
+      width: CELL_SIZE,
+      alignItems: 'center',
+    },
+    weekdayText: {
+      fontFamily: FONTS.ndotCaps || FONTS.system,
+      fontSize: 10,
+      color: colors.textSecondary,
+      letterSpacing: 1,
+    },
+    daysGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+    },
+    dayCell: {
+      width: CELL_SIZE,
+      height: CELL_SIZE + 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: BORDER_RADIUS.sm,
+      marginVertical: 2,
+    },
+    dayCellSelected: {
+      backgroundColor: colors.cardBackgroundLight,
+      borderWidth: 1.5,
+      borderColor: colors.primary,
+    },
+    dayCellToday: {
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    dayNumberText: {
+      fontFamily: FONTS.ndot || FONTS.system,
+      fontSize: 14,
+      color: colors.text,
+    },
+    dayNumberTextSelected: {
+      color: colors.primary,
+      fontWeight: 'bold',
+    },
+    dayNumberTextToday: {
+      color: colors.text,
+    },
+    dotsContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      height: 6,
+      marginTop: 3,
+    },
+    dot: {
+      width: 4,
+      height: 4,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    dotPending: {
+      backgroundColor: colors.primary,
+    },
+    dotPaid: {
+      backgroundColor: colors.success,
+    },
+  });
+}

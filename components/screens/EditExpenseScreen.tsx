@@ -1,44 +1,76 @@
-import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { LinearGradient } from 'expo-linear-gradient';
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Dimensions,
   Platform,
-  ScrollView,
-  StatusBar,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useAlert } from '../../contexts/AlertContext';
 import { useCards } from '../../contexts/CardsContext';
 import { useExpenses } from '../../contexts/ExpensesContext';
-import { BORDER_RADIUS, COLORS, FONTS } from '../../theme';
+import { useTheme } from '../../contexts/ThemeContext';
+import { BORDER_RADIUS, FONTS, ThemeColors } from '../../theme';
 import { Expense } from '../../types';
-
-const { height } = Dimensions.get('window');
+import BottomSheetModal from '../ui/BottomSheetModal';
+import RecurringToggle from '../ui/RecurringToggle';
+import Text from '../ui/AppText';
+import TextInput from '../ui/AppTextInput';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 interface EditExpenseScreenProps {
-  expense: Expense;
+  visible?: boolean;
+  expense: Expense | null;
   onClose: () => void;
 }
 
-export default function EditExpenseScreen({ expense, onClose }: EditExpenseScreenProps) {
+const CURRENT_YEAR = new Date().getFullYear();
+const MIN_ALLOWED_DATE = new Date(CURRENT_YEAR - 5, 0, 1);
+const MAX_ALLOWED_DATE = new Date(CURRENT_YEAR + 5, 11, 31, 23, 59, 59);
+
+export default function EditExpenseScreen({ visible = true, expense, onClose }: EditExpenseScreenProps) {
+  const { locale } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { showAlert } = useAlert();
   const { editExpense, removeExpense } = useExpenses();
   const { cards } = useCards();
 
-  const [description, setDescription] = useState(expense.description);
-  const [amount, setAmount] = useState(expense.amount.toString());
-  const [person, setPerson] = useState(expense.person);
-  const [selectedCardId, setSelectedCardId] = useState<string | undefined>(expense.cardId);
-  const [date, setDate] = useState(new Date(expense.date));
+  const lastExpenseRef = useRef<Expense | null>(expense);
+  if (expense) {
+    lastExpenseRef.current = expense;
+  }
+  const activeExpense = expense || lastExpenseRef.current;
+
+  const [description, setDescription] = useState(activeExpense?.description || '');
+  const [amount, setAmount] = useState(activeExpense?.amount ? activeExpense.amount.toString() : '');
+  const [person, setPerson] = useState(activeExpense?.person || '');
+  const [selectedCardId, setSelectedCardId] = useState<string | undefined>(activeExpense?.cardId);
+  const [date, setDate] = useState(activeExpense?.date ? new Date(activeExpense.date) : new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [tagInput, setTagInput] = useState('');
-  const [tags, setTags] = useState<string[]>(expense.tags);
+  const [tags, setTags] = useState<string[]>(activeExpense?.tags || []);
+  const [recurring, setRecurring] = useState(
+    !!(activeExpense?.recurring || activeExpense?.recurringSourceId)
+  );
+  const [recurringMonths, setRecurringMonths] = useState(
+    activeExpense?.recurringMonths ? String(activeExpense.recurringMonths) : ''
+  );
+
+  useEffect(() => {
+    if (expense) {
+      setDescription(expense.description);
+      setAmount(expense.amount.toString());
+      setPerson(expense.person);
+      setSelectedCardId(expense.cardId);
+      setDate(new Date(expense.date));
+      setTags(expense.tags || []);
+      setTagInput('');
+      setRecurring(!!(expense.recurring || expense.recurringSourceId));
+      setRecurringMonths(expense.recurringMonths ? String(expense.recurringMonths) : '');
+    }
+  }, [expense]);
 
   const handleAddTag = () => {
     if (tagInput.trim() && !tags.includes(tagInput.trim())) {
@@ -52,6 +84,7 @@ export default function EditExpenseScreen({ expense, onClose }: EditExpenseScree
   };
 
   const handleSave = async () => {
+    if (!activeExpense) return;
     if (!description.trim()) {
       showAlert({
         title: 'Warning',
@@ -78,21 +111,45 @@ export default function EditExpenseScreen({ expense, onClose }: EditExpenseScree
       return;
     }
 
+    if (date < MIN_ALLOWED_DATE || date > MAX_ALLOWED_DATE) {
+      showAlert({
+        title: 'Invalid Date',
+        message: `Please select a date between ${MIN_ALLOWED_DATE.getFullYear()} and ${MAX_ALLOWED_DATE.getFullYear()}.`,
+        type: 'warning',
+      });
+      return;
+    }
+
     try {
-      await editExpense(expense.id, {
+      const isSeriesCopy = !!activeExpense.recurringSourceId;
+      const stopsSeries = isSeriesCopy && !recurring;
+
+      await editExpense(activeExpense.id, {
         description: description.trim(),
         amount: parsedAmount,
         person: person.trim(),
         date: date,
         tags: tags,
         cardId: selectedCardId,
+        ...(isSeriesCopy
+          ? {}
+          : {
+              recurring,
+              recurringMonths:
+                recurring && recurringMonths ? parseInt(recurringMonths, 10) : undefined,
+            }),
+        ...(stopsSeries ? { recurringSourceId: undefined } : {}),
       });
 
+      if (stopsSeries && activeExpense.recurringSourceId) {
+        await editExpense(activeExpense.recurringSourceId, { recurring: false });
+      }
+
+      onClose();
       showAlert({
         title: 'Success',
         message: 'Expense updated successfully!',
         type: 'success',
-        buttons: [{ text: 'OK', onPress: onClose }],
       });
     } catch {
       showAlert({
@@ -104,6 +161,7 @@ export default function EditExpenseScreen({ expense, onClose }: EditExpenseScree
   };
 
   const handleDelete = () => {
+    if (!activeExpense) return;
     showAlert({
       title: 'Delete Expense',
       message: 'Are you sure you want to delete this expense permanently?',
@@ -115,12 +173,12 @@ export default function EditExpenseScreen({ expense, onClose }: EditExpenseScree
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            await removeExpense(expense.id);
+            await removeExpense(activeExpense.id);
+            onClose();
             showAlert({
               title: 'Deleted',
               message: 'Expense removed successfully.',
               type: 'success',
-              buttons: [{ text: 'OK', onPress: onClose }],
             });
           },
         },
@@ -135,410 +193,311 @@ export default function EditExpenseScreen({ expense, onClose }: EditExpenseScree
     }
   };
 
-  return (
-    <View style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor={COLORS.backgroundGradientStart} />
+  if (!activeExpense) {
+    return (
+      <BottomSheetModal
+        visible={false}
+        onClose={onClose}
+      >
+        <View />
+      </BottomSheetModal>
+    );
+  }
 
-      <LinearGradient
-        colors={[COLORS.backgroundGradientStart, COLORS.backgroundGradientEnd]}
-        style={styles.gradient}
+  return (
+    <BottomSheetModal
+      visible={visible && !!expense}
+      onClose={onClose}
+      title="Edit Expense"
+      headerRight={
+        <TouchableOpacity onPress={handleDelete} style={styles.headerDeleteBtn}>
+          <Ionicons name="trash-outline" size={20} color={colors.error} />
+        </TouchableOpacity>
+      }
+    >
+      <Text style={styles.inputLabel}>Description</Text>
+      <TextInput
+        style={styles.modalInput}
+        placeholder="e.g., Dinner, Grocery store..."
+        placeholderTextColor={colors.textMuted}
+        value={description}
+        onChangeText={setDescription}
+        autoCapitalize="sentences"
       />
 
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={onClose} style={styles.closeButton}>
-          <Ionicons name="close" size={28} color={COLORS.text} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Edit Expense</Text>
-        <TouchableOpacity onPress={handleDelete} style={styles.deleteButton}>
-          <Ionicons name="trash-outline" size={24} color={COLORS.error} />
-        </TouchableOpacity>
-      </View>
+      <Text style={styles.inputLabel}>Amount ($)</Text>
+      <TextInput
+        style={[styles.modalInput, styles.amountInput]}
+        placeholder="0.00"
+        placeholderTextColor={colors.textMuted}
+        value={amount}
+        onChangeText={setAmount}
+        keyboardType="decimal-pad"
+      />
 
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Description Input */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>Description</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="e.g., Dinner, Grocery store..."
-            placeholderTextColor={COLORS.textSecondary}
-            value={description}
-            onChangeText={setDescription}
-            autoCapitalize="sentences"
-          />
-        </View>
+      <Text style={styles.inputLabel}>Responsible / Who Pays</Text>
+      <TextInput
+        style={styles.modalInput}
+        placeholder="e.g., You, John, Split..."
+        placeholderTextColor={colors.textMuted}
+        value={person}
+        onChangeText={setPerson}
+        autoCapitalize="words"
+      />
 
-        {/* Amount Input */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>Amount</Text>
-          <View style={styles.amountContainer}>
-            <Text style={styles.currencySymbol}>$</Text>
-            <TextInput
-              style={styles.amountInput}
-              placeholder="0.00"
-              placeholderTextColor={COLORS.textSecondary}
-              value={amount}
-              onChangeText={setAmount}
-              keyboardType="decimal-pad"
-            />
-          </View>
-        </View>
-
-        {/* Card Selector */}
-        {cards.length > 0 && (
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>Card / Account</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cardSelectorRow}>
-              <TouchableOpacity
+      {cards.length > 0 && (
+        <>
+          <Text style={styles.inputLabel}>Payment Method</Text>
+          <View style={styles.pillRow}>
+            <TouchableOpacity
+              style={[
+                styles.pillOption,
+                selectedCardId === undefined && styles.pillOptionActive,
+              ]}
+              onPress={() => setSelectedCardId(undefined)}
+            >
+              <Text
                 style={[
-                  styles.cardSelectorPill,
-                  !selectedCardId && styles.cardSelectorPillActive,
+                  styles.pillOptionText,
+                  selectedCardId === undefined && styles.pillOptionTextActive,
                 ]}
-                onPress={() => setSelectedCardId(undefined)}
               >
-                <Ionicons
-                  name="cash-outline"
-                  size={14}
-                  color={!selectedCardId ? '#ffffff' : COLORS.textSecondary}
-                />
+                Cash / Other
+              </Text>
+            </TouchableOpacity>
+
+            {cards.map((c) => (
+              <TouchableOpacity
+                key={c.id}
+                style={[
+                  styles.pillOption,
+                  selectedCardId === c.id && styles.pillOptionActive,
+                ]}
+                onPress={() => setSelectedCardId(c.id)}
+              >
                 <Text
                   style={[
-                    styles.cardSelectorText,
-                    !selectedCardId && styles.cardSelectorTextActive,
+                    styles.pillOptionText,
+                    selectedCardId === c.id && styles.pillOptionTextActive,
                   ]}
                 >
-                  General / Cash
+                  {c.brand.toUpperCase()} •• {c.lastDigits}
                 </Text>
               </TouchableOpacity>
-
-              {cards.map((c) => {
-                const isSelected = selectedCardId === c.id;
-                return (
-                  <TouchableOpacity
-                    key={c.id}
-                    style={[
-                      styles.cardSelectorPill,
-                      isSelected && styles.cardSelectorPillActive,
-                    ]}
-                    onPress={() => setSelectedCardId(c.id)}
-                  >
-                    <Ionicons
-                      name="card-outline"
-                      size={14}
-                      color={isSelected ? '#ffffff' : COLORS.textSecondary}
-                    />
-                    <Text
-                      style={[
-                        styles.cardSelectorText,
-                        isSelected && styles.cardSelectorTextActive,
-                      ]}
-                    >
-                      {c.holderName} (•••• {c.lastDigits})
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+            ))}
           </View>
-        )}
+        </>
+      )}
 
-        {/* Person Input */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>Who should pay / Responsible</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="e.g., John, Mary, House..."
-            placeholderTextColor={COLORS.textSecondary}
-            value={person}
-            onChangeText={setPerson}
-            autoCapitalize="words"
-          />
-        </View>
+      <Text style={styles.inputLabel}>Date</Text>
+      <TouchableOpacity
+        style={styles.modalInputRow}
+        onPress={() => setShowDatePicker(true)}
+      >
+        <Ionicons name="calendar-outline" size={20} color={colors.textSecondary} />
+        <Text style={styles.dateText}>
+          {date.toLocaleDateString(locale, {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          })}
+        </Text>
+      </TouchableOpacity>
 
-        {/* Date Picker */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>Date</Text>
-          <TouchableOpacity
-            style={styles.dateButton}
-            onPress={() => setShowDatePicker(true)}
-          >
-            <MaterialIcons name="calendar-today" size={20} color={COLORS.textSecondary} />
-            <Text style={styles.dateText}>
-              {date.toLocaleDateString('en-US', {
-                day: '2-digit',
-                month: 'long',
-                year: 'numeric',
-              })}
-            </Text>
-          </TouchableOpacity>
-        </View>
+      {showDatePicker && (
+        <DateTimePicker
+          value={date}
+          mode="date"
+          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+          onChange={onDateChange}
+          themeVariant={isDark ? 'dark' : 'light'}
+          minimumDate={MIN_ALLOWED_DATE}
+          maximumDate={MAX_ALLOWED_DATE}
+        />
+      )}
 
-        {showDatePicker && (
-          <DateTimePicker
-            value={date}
-            mode="date"
-            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-            onChange={onDateChange}
-          />
-        )}
-
-        {/* Tags Input */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>Tags (optional)</Text>
-          <View style={styles.tagInputContainer}>
-            <TextInput
-              style={styles.tagInput}
-              placeholder="Add tag..."
-              placeholderTextColor={COLORS.textSecondary}
-              value={tagInput}
-              onChangeText={setTagInput}
-              onSubmitEditing={handleAddTag}
-              autoCapitalize="none"
-            />
-            <TouchableOpacity style={styles.addTagButton} onPress={handleAddTag}>
-              <MaterialIcons name="add" size={24} color={COLORS.text} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Tags Display */}
-          {tags.length > 0 && (
-            <View style={styles.tagsContainer}>
-              {tags.map((tag, index) => (
-                <TouchableOpacity
-                  key={index}
-                  style={styles.tag}
-                  onPress={() => handleRemoveTag(tag)}
-                >
-                  <Text style={styles.tagText}>{tag}</Text>
-                  <Ionicons name="close-circle" size={16} color={COLORS.textSecondary} />
-                </TouchableOpacity>
-              ))}
-            </View>
-          )}
-        </View>
-
-        {/* Hints */}
-        <View style={styles.hintsContainer}>
-          <Text style={styles.hintText}>Tap a tag to remove it</Text>
-        </View>
-      </ScrollView>
-
-      {/* Save Button */}
-      <View style={styles.footer}>
-        <TouchableOpacity
-          style={styles.saveButton}
-          onPress={handleSave}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.saveButtonText}>Save Changes</Text>
+      <Text style={styles.inputLabel}>Tags</Text>
+      <View style={styles.tagInputWrapper}>
+        <TextInput
+          style={styles.tagInput}
+          placeholder="Add tag (e.g., Food, Travel)..."
+          placeholderTextColor={colors.textMuted}
+          value={tagInput}
+          onChangeText={setTagInput}
+          onSubmitEditing={handleAddTag}
+          returnKeyType="done"
+        />
+        <TouchableOpacity style={styles.tagAddBtn} onPress={handleAddTag}>
+          <Ionicons name="add" size={20} color={colors.text} />
         </TouchableOpacity>
       </View>
-    </View>
+
+      {tags.length > 0 && (
+        <View style={styles.tagsDisplayRow}>
+          {tags.map((tag) => (
+            <TouchableOpacity
+              key={tag}
+              style={styles.tagChip}
+              onPress={() => handleRemoveTag(tag)}
+            >
+              <Text style={styles.tagChipText}>#{tag}</Text>
+              <Ionicons name="close-circle" size={14} color={colors.textSecondary} />
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+
+      <RecurringToggle
+        value={recurring}
+        onChange={setRecurring}
+        subtitle={activeExpense.recurringSourceId ? 'Applies to the whole series' : undefined}
+        months={recurringMonths}
+        onMonthsChange={activeExpense.recurringSourceId ? undefined : setRecurringMonths}
+      />
+
+      <TouchableOpacity
+        style={styles.modalSaveButton}
+        onPress={handleSave}
+        activeOpacity={0.8}
+      >
+        <Text style={styles.modalSaveButtonText}>Save Changes</Text>
+      </TouchableOpacity>
+    </BottomSheetModal>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#000000',
-  },
-  gradient: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    height: height,
-  },
-  header: {
-    paddingTop: 60,
-    paddingBottom: 20,
-    paddingHorizontal: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  closeButton: {
-    padding: 5,
-  },
-  deleteButton: {
-    padding: 5,
-  },
-  headerTitle: {
-    fontFamily: FONTS.ndot || FONTS.system,
-    fontSize: 18,
-    color: COLORS.text,
-    letterSpacing: 1,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: 20,
-    paddingBottom: 40,
-  },
-  inputGroup: {
-    marginBottom: 20,
-  },
-  label: {
-    fontFamily: FONTS.medium,
-    fontSize: 13,
-    color: COLORS.textSecondary,
-    marginBottom: 8,
-  },
-  input: {
-    fontFamily: FONTS.regular,
-    backgroundColor: COLORS.cardBackground,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    padding: 14,
-    color: COLORS.text,
-    fontSize: 15,
-  },
-  amountContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.cardBackground,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: 14,
-  },
-  currencySymbol: {
-    fontFamily: FONTS.ndot || FONTS.system,
-    fontSize: 20,
-    color: COLORS.primary,
-    marginRight: 8,
-  },
-  amountInput: {
-    flex: 1,
-    paddingVertical: 14,
-    color: COLORS.text,
-    fontSize: 18,
-    fontFamily: FONTS.ndot || FONTS.system,
-  },
-  dateButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.cardBackground,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    padding: 14,
-    gap: 10,
-  },
-  dateText: {
-    fontFamily: FONTS.regular,
-    color: COLORS.text,
-    fontSize: 15,
-  },
-  tagInputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.cardBackground,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingRight: 8,
-  },
-  tagInput: {
-    flex: 1,
-    fontFamily: FONTS.regular,
-    padding: 14,
-    color: COLORS.text,
-    fontSize: 15,
-  },
-  addTagButton: {
-    padding: 6,
-  },
-  tagsContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 12,
-  },
-  tag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.cardBackgroundLight,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    borderRadius: BORDER_RADIUS.sm,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    gap: 6,
-  },
-  tagText: {
-    fontFamily: FONTS.medium,
-    color: COLORS.text,
-    fontSize: 13,
-  },
-  hintsContainer: {
-    marginTop: 10,
-  },
-  cardSelectorRow: {
-    gap: 8,
-    paddingVertical: 2,
-  },
-  cardSelectorPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: COLORS.cardBackground,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  cardSelectorPillActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  cardSelectorText: {
-    fontFamily: FONTS.medium,
-    color: COLORS.textSecondary,
-    fontSize: 13,
-  },
-  cardSelectorTextActive: {
-    fontFamily: FONTS.bold,
-    color: '#ffffff',
-  },
-  hintText: {
-    fontFamily: FONTS.regular,
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontStyle: 'italic',
-  },
-  footer: {
-    padding: 20,
-    paddingBottom: Platform.OS === 'ios' ? 40 : 20,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    backgroundColor: COLORS.background,
-  },
-  saveButton: {
-    backgroundColor: COLORS.primary,
-    paddingVertical: 16,
-    borderRadius: BORDER_RADIUS.md,
-    alignItems: 'center',
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  saveButtonText: {
-    fontFamily: FONTS.bold,
-    color: COLORS.text,
-    fontSize: 16,
-    letterSpacing: 0.5,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    headerDeleteBtn: {
+      padding: 2,
+    },
+    inputLabel: {
+      fontFamily: FONTS.medium,
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginBottom: 8,
+      marginTop: 14,
+      textTransform: 'uppercase',
+      letterSpacing: 0.5,
+    },
+    modalInput: {
+      fontFamily: FONTS.regular,
+      backgroundColor: colors.inputBackground,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      color: colors.text,
+      fontSize: 15,
+    },
+    amountInput: {
+      fontFamily: FONTS.ndot || FONTS.system,
+      fontSize: 20,
+      letterSpacing: 1,
+      color: colors.text,
+    },
+    modalInputRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: colors.inputBackground,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+    },
+    dateText: {
+      fontFamily: FONTS.regular,
+      color: colors.text,
+      fontSize: 15,
+    },
+    pillRow: {
+      flexDirection: 'row',
+      gap: 8,
+      flexWrap: 'wrap',
+    },
+    pillOption: {
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: colors.inputBackground,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    pillOptionActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    pillOptionText: {
+      fontFamily: FONTS.medium,
+      color: colors.textSecondary,
+      fontSize: 12,
+    },
+    pillOptionTextActive: {
+      fontFamily: FONTS.bold,
+      color: colors.primaryText,
+    },
+    tagInputWrapper: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.inputBackground,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingRight: 8,
+    },
+    tagInput: {
+      flex: 1,
+      fontFamily: FONTS.regular,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      color: colors.text,
+      fontSize: 14,
+    },
+    tagAddBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: colors.cardBackgroundLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    tagsDisplayRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginTop: 10,
+    },
+    tagChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.cardBackgroundLight,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+      borderRadius: BORDER_RADIUS.sm,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    tagChipText: {
+      fontFamily: FONTS.medium,
+      fontSize: 12,
+      color: colors.text,
+    },
+    modalSaveButton: {
+      backgroundColor: colors.primary,
+      borderRadius: BORDER_RADIUS.md,
+      paddingVertical: 14,
+      alignItems: 'center',
+      marginTop: 24,
+      marginBottom: 10,
+    },
+    modalSaveButtonText: {
+      fontFamily: FONTS.bold,
+      color: colors.primaryText,
+      fontSize: 15,
+    },
+  });
+}
