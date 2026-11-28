@@ -1,7 +1,10 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import React, { useMemo } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { CreditCard } from '../../contexts/CardsContext';
-import { BORDER_RADIUS, COLORS, FONTS } from '../../theme';
+import { useTheme } from '../../contexts/ThemeContext';
+import { FONTS, hexToRgba, ThemeColors } from '../../theme';
+import Text from '../ui/AppText';
 
 interface CreditCardItemProps {
   card: CreditCard;
@@ -9,138 +12,194 @@ interface CreditCardItemProps {
 }
 
 export default function CreditCardItem({ card, isActive = true }: CreditCardItemProps) {
-  const accentColor = card.colorAccent || COLORS.primary;
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const accentColor = card.colorAccent || colors.primary;
 
   return (
     <View style={styles.cardContainer}>
-      {/* Left glowing accent line */}
-      {isActive && <View style={[styles.glowLine, { backgroundColor: accentColor }]} />}
-
-      <View style={styles.cardInner}>
-        {/* Left Side: Brand, Digits & Type */}
-        <View style={styles.leftColumn}>
-          <View style={styles.brandNumberRow}>
-            {card.brand === 'visa' ? (
-              <Text style={styles.visaText}>VISA</Text>
-            ) : card.brand === 'mastercard' ? (
-              <View style={styles.mcRow}>
-                <View style={[styles.mcCircle, { backgroundColor: '#EB001B' }]} />
-                <View style={[styles.mcCircle, { backgroundColor: '#F79E1B', marginLeft: -6 }]} />
-              </View>
-            ) : (
-              <Text style={styles.genericBrand}>{card.brand.toUpperCase()}</Text>
-            )}
-            <Text style={styles.cardNumber}>•••• {card.lastDigits}</Text>
+      <View style={styles.dotGrid} pointerEvents="none">
+        {Array.from({ length: 14 }).map((_, row) => (
+          <View key={row} style={styles.dotRow}>
+            {Array.from({ length: 26 }).map((__, col) => (
+              <View key={col} style={styles.dot} />
+            ))}
           </View>
+        ))}
+      </View>
 
-          <Text style={styles.cardType}>{card.type}</Text>
+      <View style={styles.borderOverlay} pointerEvents="none" />
+
+      {isActive && (
+        <View
+          style={[styles.glowLine, { backgroundColor: accentColor, shadowColor: accentColor }]}
+        />
+      )}
+
+      <View style={styles.topRow}>
+        {card.brand === 'visa' ? (
+          <Text style={styles.visaText}>VISA</Text>
+        ) : card.brand === 'mastercard' ? (
+          <View style={styles.mcRow}>
+            <View style={[styles.mcCircle, { backgroundColor: '#EB001B' }]} />
+            <View style={[styles.mcCircle, { backgroundColor: '#F79E1B', marginLeft: -6 }]} />
+          </View>
+        ) : (
+          <Text style={styles.genericBrand}>{card.brand.toUpperCase()}</Text>
+        )}
+
+        <View style={styles.chip}>
+          <Ionicons name="hardware-chip-outline" size={20} color="#4a3a12" />
         </View>
+      </View>
 
-        {/* Right Side: Holder & Expiration */}
-        <View style={styles.rightColumn}>
-          <Text style={styles.holderName} numberOfLines={1}>
-            {card.holderName.toUpperCase()}
-          </Text>
-          <Text style={styles.expiryDate}>Exp: {card.expiryDate}</Text>
+      <Text style={styles.cardNumber}>•••• {card.lastDigits}</Text>
+      <Text style={styles.cardType}>{card.type}</Text>
+
+      <View style={styles.bottomRow}>
+        <Text style={styles.holderName} numberOfLines={1}>
+          {card.holderName.toUpperCase()}
+        </Text>
+        <View style={styles.expiryBlock}>
+          <Text style={styles.expiryLabel}>Valid thru</Text>
+          <Text style={styles.expiryDate}>{card.expiryDate}</Text>
         </View>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  cardContainer: {
-    height: 68,
-    borderRadius: BORDER_RADIUS.lg,
-    backgroundColor: '#16161a',
-    borderWidth: 1,
-    borderColor: '#24242a',
-    overflow: 'hidden',
-    position: 'relative',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  glowLine: {
-    position: 'absolute',
-    left: 0,
-    top: 10,
-    bottom: 10,
-    width: 3.5,
-    borderRadius: 2,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 2, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 4,
-    zIndex: 2,
-  },
-  cardInner: {
-    flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-  },
-  leftColumn: {
-    justifyContent: 'center',
-  },
-  brandNumberRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 4,
-  },
-  visaText: {
-    fontSize: 16,
-    fontStyle: 'italic',
-    fontWeight: '900',
-    color: '#ffffff',
-    letterSpacing: 1,
-  },
-  mcRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  mcCircle: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-  },
-  genericBrand: {
-    fontFamily: FONTS.bold,
-    fontSize: 13,
-    color: '#ffffff',
-  },
-  cardNumber: {
-    fontFamily: FONTS.ndot || FONTS.system,
-    fontSize: 15,
-    color: '#ffffff',
-    letterSpacing: 1.5,
-  },
-  cardType: {
-    fontFamily: FONTS.regular,
-    fontSize: 11,
-    color: COLORS.textSecondary,
-  },
-  rightColumn: {
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
-  holderName: {
-    fontFamily: FONTS.medium,
-    fontSize: 11,
-    color: '#b0b0b8',
-    letterSpacing: 0.5,
-    marginBottom: 4,
-  },
-  expiryDate: {
-    fontFamily: FONTS.ndot || FONTS.system,
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    letterSpacing: 0.5,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    cardContainer: {
+      height: 190,
+      borderRadius: 18,
+      backgroundColor: colors.cardBackground,
+      overflow: 'hidden',
+      position: 'relative',
+      paddingHorizontal: 23,
+      paddingVertical: 21,
+      justifyContent: 'space-between',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.35,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    dotGrid: {
+      position: 'absolute',
+      top: -20,
+      bottom: -20,
+      left: -22,
+      right: -22,
+      justifyContent: 'space-evenly',
+      paddingVertical: 16,
+    },
+    dotRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-evenly',
+    },
+    dot: {
+      width: 2,
+      height: 2,
+      borderRadius: 1,
+      backgroundColor: hexToRgba(colors.text, 0.06),
+    },
+    borderOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: colors.border,
+      zIndex: 1,
+    },
+    glowLine: {
+      position: 'absolute',
+      left: 0,
+      top: 0,
+      bottom: 0,
+      width: 5,
+      shadowOffset: { width: 2, height: 0 },
+      shadowOpacity: 0.9,
+      shadowRadius: 6,
+      zIndex: 2,
+    },
+    topRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+    },
+    visaText: {
+      fontSize: 20,
+      fontStyle: 'italic',
+      fontWeight: '900',
+      color: colors.text,
+      letterSpacing: 1,
+    },
+    mcRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    mcCircle: {
+      width: 16,
+      height: 16,
+      borderRadius: 8,
+    },
+    genericBrand: {
+      fontFamily: FONTS.bold,
+      fontSize: 15,
+      color: colors.text,
+    },
+    chip: {
+      width: 40,
+      height: 30,
+      borderRadius: 6,
+      backgroundColor: colors.chip,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cardNumber: {
+      fontFamily: FONTS.ndot || FONTS.system,
+      fontSize: 26,
+      color: colors.text,
+      letterSpacing: 2,
+      marginTop: 8,
+    },
+    cardType: {
+      fontFamily: FONTS.regular,
+      fontSize: 13,
+      color: colors.textSecondary,
+      marginTop: 4,
+    },
+    bottomRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-end',
+    },
+    holderName: {
+      fontFamily: FONTS.medium,
+      fontSize: 13,
+      color: colors.text,
+      letterSpacing: 0.5,
+      flexShrink: 1,
+    },
+    expiryBlock: {
+      alignItems: 'flex-end',
+    },
+    expiryLabel: {
+      fontFamily: FONTS.regular,
+      fontSize: 11,
+      color: colors.textSecondary,
+      marginBottom: 2,
+    },
+    expiryDate: {
+      fontFamily: FONTS.ndot || FONTS.system,
+      fontSize: 14,
+      color: colors.text,
+      letterSpacing: 0.5,
+    },
+  });
+}

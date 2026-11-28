@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Cashya",
+    "name": "CASH",
     "slug": "Cashya",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -42,7 +42,14 @@
       "expo-font",
       "expo-image",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow CASH to use Face ID to unlock the app."
+        }
+      ],
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,
