@@ -53,6 +53,15 @@ export interface SyncBatchResult {
   conflicts: { type: SyncMutation['type']; id: string | null; reason: string; server: Record<string, unknown> | null }[];
 }
 
+/** Whether the address is verified, and which e-mails the user chose to receive. */
+export interface ApiEmailPreferences {
+  emailVerified: boolean;
+  emailNotificationsEnabled: boolean;
+  emailReportsEnabled: boolean;
+}
+
+export type EmailPreferencesChanges = Partial<Pick<ApiEmailPreferences, 'emailNotificationsEnabled' | 'emailReportsEnabled'>>;
+
 const PAGE_SIZE = 200; // the API's maximum page size
 const DEVICE_NAME = `Cashya ${Platform.OS}`;
 
@@ -94,6 +103,23 @@ export const CashyaApi = {
 
     async confirmPasswordReset(data: { email: string; code: string; newPassword: string }): Promise<void> {
       await apiRequest('/auth/password-reset/confirm', { method: 'POST', body: data });
+    },
+
+    emailPreferences(): Promise<ApiEmailPreferences> {
+      return authorizedRequest<ApiEmailPreferences>('/users/me/email-preferences');
+    },
+
+    updateEmailPreferences(changes: EmailPreferencesChanges): Promise<ApiEmailPreferences> {
+      return authorizedRequest<ApiEmailPreferences>('/users/me/email-preferences', { method: 'PATCH', body: changes });
+    },
+
+    /** Sends a 6-digit code to the signed-in user's address. */
+    async requestEmailVerification(): Promise<void> {
+      await authorizedRequest('/auth/email-verification/request', { method: 'POST' });
+    },
+
+    async confirmEmailVerification(code: string): Promise<void> {
+      await authorizedRequest('/auth/email-verification/confirm', { method: 'POST', body: { code } });
     },
   },
 

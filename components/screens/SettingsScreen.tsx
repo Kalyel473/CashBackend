@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Platform,
   ScrollView,
@@ -16,6 +16,7 @@ import { useCards } from '../../contexts/CardsContext';
 import { useExpenses } from '../../contexts/ExpensesContext';
 import { useOnboarding } from '../../contexts/OnboardingContext';
 import { useTheme } from '../../contexts/ThemeContext';
+import { ApiEmailPreferences, CashyaApi, EmailPreferencesChanges } from '../../services/api';
 import { BackupService } from '../../services/backup';
 import { StorageService } from '../../services/storage';
 import { BORDER_RADIUS, FONTS, ThemeColors, ThemeMode } from '../../theme';
@@ -66,8 +67,34 @@ export default function SettingsScreen({ onScroll }: SettingsScreenProps = {}) {
 
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [restoreJsonInput, setRestoreJsonInput] = useState('');
+  // E-mail settings belong to the signed-in user; keyed by id so another login never sees stale values.
+  const userId = user?.id ?? null;
+  const [emailState, setEmailState] = useState<{ userId: string; preferences: ApiEmailPreferences } | null>(null);
+  const [verificationCode, setVerificationCode] = useState('');
+  const [codeSentTo, setCodeSentTo] = useState<string | null>(null);
+  const emailPreferences = userId && emailState?.userId === userId ? emailState.preferences : null;
+  const verificationCodeSent = userId !== null && codeSentTo === userId;
 
   const styles = useMemo(() => createStyles(colors), [colors]);
+
+  // The e-mail section only shows once the API answers, so offline use stays quiet.
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+
+    CashyaApi.auth
+      .emailPreferences()
+      .then((preferences) => {
+        if (active) setEmailState({ userId, preferences });
+      })
+      .catch((error: unknown) => {
+        console.warn('Could not load email preferences:', error);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [userId]);
 
   const triggerHaptic = (style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle.Light) => {
     if (Platform.OS !== 'web') {
@@ -112,6 +139,73 @@ export default function SettingsScreen({ onScroll }: SettingsScreenProps = {}) {
         title: 'Not Enabled',
         message: `We could not verify your ${biometricLabel}. Please try again.`,
         type: 'warning',
+      });
+    }
+  };
+
+  const handleEmailPreferenceChange = async (changes: EmailPreferencesChanges) => {
+    if (!userId || !emailPreferences) return;
+    triggerHaptic();
+    const previous = emailPreferences;
+    setEmailState({ userId, preferences: { ...previous, ...changes } });
+    try {
+      setEmailState({ userId, preferences: await CashyaApi.auth.updateEmailPreferences(changes) });
+    } catch (error) {
+      setEmailState({ userId, preferences: previous });
+      showAlert({
+        title: 'Could Not Save Preference',
+        message: error instanceof Error ? error.message : 'Please try again.',
+        type: 'danger',
+      });
+    }
+  };
+
+  const handleRequestEmailVerification = async () => {
+    triggerHaptic();
+    try {
+      await CashyaApi.auth.requestEmailVerification();
+      setCodeSentTo(userId);
+      showAlert({
+        title: 'Code Sent',
+        message: `Enter the 6-digit code sent to ${user?.email}.`,
+        type: 'success',
+      });
+    } catch (error) {
+      showAlert({
+        title: 'Could Not Send Code',
+        message: error instanceof Error ? error.message : 'Please try again.',
+        type: 'danger',
+      });
+    }
+  };
+
+  const handleConfirmEmailVerification = async () => {
+    if (!/^\d{6}$/.test(verificationCode)) {
+      showAlert({
+        title: 'Invalid Code',
+        message: 'Enter the 6-digit code from your email.',
+        type: 'warning',
+      });
+      return;
+    }
+    triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await CashyaApi.auth.confirmEmailVerification(verificationCode);
+      setEmailState((current) =>
+        current ? { ...current, preferences: { ...current.preferences, emailVerified: true } } : current
+      );
+      setVerificationCode('');
+      setCodeSentTo(null);
+      showAlert({
+        title: 'Email Verified',
+        message: 'You can now receive CASH financial emails based on your preferences.',
+        type: 'success',
+      });
+    } catch (error) {
+      showAlert({
+        title: 'Could Not Verify Email',
+        message: error instanceof Error ? error.message : 'Check the code and try again.',
+        type: 'danger',
       });
     }
   };
@@ -287,6 +381,68 @@ export default function SettingsScreen({ onScroll }: SettingsScreenProps = {}) {
                     <Text style={styles.accountStatusText}>LOGGED IN</Text>
                   </View>
                 </View>
+
+                {emailPreferences && (
+                  <View style={styles.emailSettings}>
+                    <Text style={styles.subSectionTitle}>EMAIL</Text>
+                    <ToggleRow
+                      icon="notifications-outline"
+                      title="Expense notifications"
+                      subtitle="Weekly reminders for pending expenses"
+                      value={emailPreferences.emailNotificationsEnabled}
+                      onChange={(value) => handleEmailPreferenceChange({ emailNotificationsEnabled: value })}
+                      style={styles.emailToggle}
+                    />
+                    <ToggleRow
+                      icon="document-text-outline"
+                      title="Monthly financial reports"
+                      subtitle="A summary of your spending each month"
+                      value={emailPreferences.emailReportsEnabled}
+                      onChange={(value) => handleEmailPreferenceChange({ emailReportsEnabled: value })}
+                      style={styles.emailToggle}
+                    />
+                    {!emailPreferences.emailVerified && (
+                      <View style={styles.emailVerification}>
+                        <Text style={styles.emailVerificationText}>
+                          Verify your email before CASH sends financial information.
+                        </Text>
+                        {verificationCodeSent ? (
+                          <>
+                            <TextInput
+                              style={styles.emailCodeInput}
+                              value={verificationCode}
+                              onChangeText={(value) => setVerificationCode(value.replace(/\D/g, '').slice(0, 6))}
+                              placeholder="6-Digit Code"
+                              placeholderTextColor={colors.textMuted}
+                              keyboardType="number-pad"
+                              maxLength={6}
+                            />
+                            <TouchableOpacity
+                              style={styles.accountBtnSecondaryFull}
+                              onPress={handleConfirmEmailVerification}
+                              activeOpacity={0.8}
+                            >
+                              <Ionicons name="checkmark-circle-outline" size={18} color={colors.text} />
+                              <Text style={styles.backupBtnSecondaryText}>Verify Email</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity onPress={handleRequestEmailVerification} activeOpacity={0.8}>
+                              <Text style={styles.emailResendText}>Resend verification code</Text>
+                            </TouchableOpacity>
+                          </>
+                        ) : (
+                          <TouchableOpacity
+                            style={styles.accountBtnSecondaryFull}
+                            onPress={handleRequestEmailVerification}
+                            activeOpacity={0.8}
+                          >
+                            <Ionicons name="mail-outline" size={18} color={colors.text} />
+                            <Text style={styles.backupBtnSecondaryText}>Send Verification Code</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    )}
+                  </View>
+                )}
 
                 {biometricAvailable && (
                   <ToggleRow
@@ -767,6 +923,49 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: 0,
       paddingVertical: 0,
       marginBottom: 16,
+    },
+    emailSettings: {
+      borderTopWidth: 1,
+      borderTopColor: colors.borderLight,
+      paddingTop: 14,
+      gap: 10,
+      marginBottom: 16,
+    },
+    emailToggle: {
+      backgroundColor: 'transparent',
+      borderWidth: 0,
+      borderRadius: 0,
+      paddingHorizontal: 0,
+      paddingVertical: 0,
+    },
+    emailVerification: {
+      gap: 8,
+      marginTop: 4,
+    },
+    emailVerificationText: {
+      fontFamily: FONTS.regular,
+      fontSize: 12,
+      lineHeight: 18,
+      color: colors.textSecondary,
+    },
+    emailCodeInput: {
+      backgroundColor: colors.inputBackground,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      color: colors.text,
+      fontSize: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      fontFamily: FONTS.regular,
+      letterSpacing: 4,
+    },
+    emailResendText: {
+      color: colors.primary,
+      fontFamily: FONTS.medium,
+      fontSize: 12,
+      textAlign: 'center',
+      paddingVertical: 6,
     },
     accountActions: {
       gap: 10,

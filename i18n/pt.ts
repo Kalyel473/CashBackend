@@ -328,6 +328,25 @@ export const PT: Record<string, string> = {
   "Available limit": "Limite disponível",
   "Total spent": "Total gasto",
   "This month": "Este mês",
+
+  "EMAIL": "E-MAIL",
+  "Expense notifications": "Notificações de despesas",
+  "Weekly reminders for pending expenses": "Lembretes semanais das despesas pendentes",
+  "Monthly financial reports": "Relatórios financeiros mensais",
+  "A summary of your spending each month": "Um resumo dos seus gastos a cada mês",
+  "Verify your email before CASH sends financial information.": "Verifique seu e-mail antes que o CASH envie informações financeiras.",
+  "Send Verification Code": "Enviar código de verificação",
+  "Verify Email": "Verificar e-mail",
+  "Resend verification code": "Reenviar código de verificação",
+  "Could Not Save Preference": "Não foi possível salvar a preferência",
+  "Could Not Send Code": "Não foi possível enviar o código",
+  "Invalid Code": "Código inválido",
+  "Enter the 6-digit code from your email.": "Digite o código de 6 dígitos que chegou no seu e-mail.",
+  "Email Verified": "E-mail verificado",
+  "You can now receive CASH financial emails based on your preferences.": "Agora você pode receber os e-mails financeiros do CASH conforme suas preferências.",
+  "Could Not Verify Email": "Não foi possível verificar o e-mail",
+  "Check the code and try again.": "Confira o código e tente novamente.",
+  "Please try again.": "Tente novamente.",
 };
 
 type Pattern = [RegExp, (m: RegExpMatchArray, t: (s: string) => string) => string];
@@ -364,6 +383,7 @@ export const PT_PATTERNS: Pattern[] = [
     (m, t) => `Não foi possível verificar com ${t(m[1])}. Tente novamente.`,
   ],
   [/^Unlock with (.+)$/, (m, t) => `Desbloquear com ${t(m[1])}`],
+  [/^Enter the 6-digit code sent to (.+)\.$/, (m) => `Digite o código de 6 dígitos enviado para ${m[1]}.`],
   [/^Confirm to enable (.+)$/, (m, t) => `Confirme para ativar ${t(m[1])}`],
   [
     /^Please select a date between (\d+) and (\d+)\.$/,
